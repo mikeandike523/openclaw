@@ -13,6 +13,9 @@ export type SlackDraftStream = {
   forceNewMessage: () => void;
   messageId: () => string | undefined;
   channelId: () => string | undefined;
+  /** Wait for any in-flight send/edit to settle before proceeding.
+   * Pass timeoutMs to avoid blocking indefinitely. */
+  waitForInFlight: (timeoutMs?: number) => Promise<void>;
 };
 
 export function createSlackDraftStream(params: {
@@ -136,5 +139,6 @@ export function createSlackDraftStream(params: {
     forceNewMessage,
     messageId: () => streamMessageId,
     channelId: () => streamChannelId,
+    waitForInFlight: (timeoutMs?: number) => loop.waitForInFlight(timeoutMs),
   };
 }

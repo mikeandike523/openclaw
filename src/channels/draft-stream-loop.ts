@@ -4,7 +4,9 @@ export type DraftStreamLoop = {
   stop: () => void;
   resetPending: () => void;
   resetThrottleWindow: () => void;
-  waitForInFlight: () => Promise<void>;
+  /** Wait for any in-flight sendOrEdit call to settle. If timeoutMs is given,
+   * resolves after that many ms even if the call is still running. */
+  waitForInFlight: (timeoutMs?: number) => Promise<void>;
 };
 
 export function createDraftStreamLoop(params: {
@@ -95,9 +97,28 @@ export function createDraftStreamLoop(params: {
         timer = undefined;
       }
     },
-    waitForInFlight: async () => {
-      if (inFlightPromise) {
-        await inFlightPromise;
+    waitForInFlight: async (timeoutMs?: number) => {
+      if (!inFlightPromise) {
+        return;
+      }
+      // Always-resolving wrapper so a rejection in the in-flight call never
+      // propagates to the caller (errors are already handled inside the loop).
+      const settled = inFlightPromise.then(
+        () => {},
+        () => {},
+      );
+      if (!timeoutMs) {
+        await settled;
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      try {
+        await Promise.race([settled, timeout]);
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

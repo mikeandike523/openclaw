@@ -10,6 +10,7 @@ import { createTypingCallbacks } from "../../../channels/typing.js";
 import { resolveStorePath, updateLastRoute } from "../../../config/sessions.js";
 import { danger, logVerbose, shouldLogVerbose } from "../../../globals.js";
 import { resolveAgentOutboundIdentity } from "../../../infra/outbound/identity.js";
+import { logWarn } from "../../../logger.js";
 import { resolvePinnedMainDmOwnerFromAllowlist } from "../../../security/dm-policy-shared.js";
 import { reactSlackMessage, removeSlackReaction } from "../../actions.js";
 import { createSlackDraftStream } from "../../draft-stream.js";
@@ -69,6 +70,11 @@ function shouldUseStreaming(params: {
   }
   return true;
 }
+
+// How long to wait for an in-flight draft-stream edit to settle before
+// attempting the final chat.update. Prevents the loop edit from racing with
+// (and overwriting) the finalized reply text.
+const DRAFT_FINALIZE_WAIT_MS = 3000;
 
 export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessage) {
   const { ctx, account, message, route } = prepared;
@@ -317,6 +323,11 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
 
       if (canFinalizeViaPreviewEdit) {
         draftStream?.stop();
+        // Wait for any in-flight throttled edit from the loop to settle before
+        // issuing our final chat.update. Without this, the loop edit and the
+        // final edit race; whichever Slack processes last wins, which can leave
+        // partial streaming text as the visible reply.
+        await draftStream?.waitForInFlight(DRAFT_FINALIZE_WAIT_MS);
         try {
           await ctx.app.client.chat.update({
             token: ctx.botToken,
@@ -326,7 +337,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
           });
           return;
         } catch (err) {
-          logVerbose(
+          logWarn(
             `slack: preview final edit failed; falling back to standard send (${String(err)})`,
           );
         }
