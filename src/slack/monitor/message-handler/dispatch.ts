@@ -10,7 +10,7 @@ import { createTypingCallbacks } from "../../../channels/typing.js";
 import { resolveStorePath, updateLastRoute } from "../../../config/sessions.js";
 import { danger, logVerbose, shouldLogVerbose } from "../../../globals.js";
 import { resolveAgentOutboundIdentity } from "../../../infra/outbound/identity.js";
-import { logWarn } from "../../../logger.js";
+import { logDebug, logWarn } from "../../../logger.js";
 import { resolvePinnedMainDmOwnerFromAllowlist } from "../../../security/dm-policy-shared.js";
 import { reactSlackMessage, removeSlackReaction } from "../../actions.js";
 import { createSlackDraftStream } from "../../draft-stream.js";
@@ -321,13 +321,25 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
         typeof draftMessageId === "string" &&
         typeof draftChannelId === "string";
 
+      logDebug(
+        `slack-draft: deliver called — canFinalize=${canFinalizeViaPreviewEdit}` +
+          ` previewEnabled=${previewStreamingEnabled} streamMode=${streamMode}` +
+          ` draftMsg=${draftMessageId ?? "none"} draftCh=${draftChannelId ?? "none"}` +
+          ` mediaCount=${mediaCount} isError=${payload.isError ?? false}` +
+          ` textLen=${typeof finalText === "string" ? finalText.trim().length : "n/a"}`,
+      );
+
       if (canFinalizeViaPreviewEdit) {
         draftStream?.stop();
         // Wait for any in-flight throttled edit from the loop to settle before
         // issuing our final chat.update. Without this, the loop edit and the
         // final edit race; whichever Slack processes last wins, which can leave
         // partial streaming text as the visible reply.
+        logDebug(`slack-draft: waiting for in-flight loop edit (max ${DRAFT_FINALIZE_WAIT_MS}ms)`);
         await draftStream?.waitForInFlight(DRAFT_FINALIZE_WAIT_MS);
+        logDebug(
+          `slack-draft: in-flight settled — issuing final chat.update msg=${draftMessageId} ch=${draftChannelId}`,
+        );
         try {
           await ctx.app.client.chat.update({
             token: ctx.botToken,
@@ -335,6 +347,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
             ts: draftMessageId,
             text: normalizeSlackOutboundText(finalText.trim()),
           });
+          logDebug(`slack-draft: final chat.update ok — draft finalized as reply`);
           return;
         } catch (err) {
           logWarn(
@@ -361,6 +374,9 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
         hasStreamedMessage = false;
       }
 
+      logDebug(
+        `slack-draft: calling deliverNormally (canFinalize=${canFinalizeViaPreviewEdit} draftMsg=${draftMessageId ?? "none"})`,
+      );
       await deliverNormally(payload);
     },
     onError: (err, info) => {

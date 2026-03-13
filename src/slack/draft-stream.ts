@@ -1,4 +1,5 @@
 import { createDraftStreamLoop } from "../channels/draft-stream-loop.js";
+import { logDebug } from "../logger.js";
 import { deleteSlackMessage, editSlackMessage } from "./actions.js";
 import { sendMessageSlack } from "./send.js";
 
@@ -45,6 +46,7 @@ export function createSlackDraftStream(params: {
 
   const sendOrEditStreamMessage = async (text: string) => {
     if (stopped) {
+      logDebug("slack-draft: sendOrEditStreamMessage skipped (already stopped)");
       return;
     }
     const trimmed = text.trimEnd();
@@ -62,12 +64,17 @@ export function createSlackDraftStream(params: {
     lastSentText = trimmed;
     try {
       if (streamChannelId && streamMessageId) {
+        logDebug(
+          `slack-draft: editing draft msg=${streamMessageId} ch=${streamChannelId} len=${trimmed.length}`,
+        );
         await edit(streamChannelId, streamMessageId, trimmed, {
           token: params.token,
           accountId: params.accountId,
         });
+        logDebug(`slack-draft: edit done msg=${streamMessageId}`);
         return;
       }
+      logDebug(`slack-draft: sending initial draft target=${params.target} len=${trimmed.length}`);
       const sent = await send(params.target, trimmed, {
         token: params.token,
         accountId: params.accountId,
@@ -80,6 +87,7 @@ export function createSlackDraftStream(params: {
         params.warn?.("slack stream preview stopped (missing identifiers from sendMessage)");
         return;
       }
+      logDebug(`slack-draft: initial draft sent msg=${streamMessageId} ch=${streamChannelId}`);
       params.onMessageSent?.();
     } catch (err) {
       stopped = true;
